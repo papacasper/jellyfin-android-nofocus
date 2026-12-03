@@ -5,9 +5,11 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Color
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.IBinder
 import android.provider.Settings
+import android.view.KeyEvent
 import android.view.OrientationEventListener
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -16,6 +18,7 @@ import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.getSystemService
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
@@ -35,6 +38,7 @@ import org.jellyfin.mobile.utils.PermissionRequestHelper
 import org.jellyfin.mobile.utils.SmartOrientationListener
 import org.jellyfin.mobile.utils.extensions.replaceFragment
 import org.jellyfin.mobile.utils.isWebViewSupported
+import org.jellyfin.mobile.utils.stepMediaVolume
 import org.jellyfin.mobile.webapp.RemotePlayerService
 import org.jellyfin.mobile.webapp.WebViewFragment
 import org.koin.android.ext.android.get
@@ -92,6 +96,32 @@ class MainActivity : AppCompatActivity() {
         }
         onBackPressedDispatcher.onBackPressed()
         isEnabled = true // re-enable callback in case activity isn't finished
+    }
+
+    private val playerFragment: PlayerFragment?
+        get() = supportFragmentManager.findFragmentById(R.id.fragment_container) as? PlayerFragment
+
+    /**
+     * While the player is open the volume keys always change the media volume, in fifteenths, with the player's own
+     * volume indicator instead of the system panel: TikTok's feed does exactly this (no call check), which is why its
+     * volume keys keep controlling the video during a phone call.
+     */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val player = playerFragment
+        if (player != null && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            val audioManager: AudioManager = getSystemService()!!
+            val level = audioManager.stepMediaVolume(raise = keyCode == KeyEvent.KEYCODE_VOLUME_UP)
+            player.showVolumeIndicator(level, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (playerFragment != null && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

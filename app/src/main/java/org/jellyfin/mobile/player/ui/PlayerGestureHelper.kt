@@ -443,6 +443,19 @@ class PlayerGestureHelper(
         }
     }
 
+    /**
+     * Shows the volume indicator after a volume key press (MainActivity), like TikTok's own volume bar: the system
+     * volume panel stays hidden.
+     */
+    fun showVolumeIndicator(level: Int, max: Int) {
+        gestureIndicatorOverlayImage.setImageResource(R.drawable.ic_volume_white_24dp)
+        gestureIndicatorOverlayProgress.max = max
+        gestureIndicatorOverlayProgress.progress = level
+        gestureIndicatorOverlayLayout.isVisible = true
+        gestureIndicatorOverlayLayout.removeCallbacks(hideGestureIndicatorOverlayAction)
+        gestureIndicatorOverlayLayout.postDelayed(hideGestureIndicatorOverlayAction, Constants.DEFAULT_CENTER_OVERLAY_TIMEOUT_MS.toLong())
+    }
+
     fun handleConfiguration(newConfig: Configuration) {
         updateZoomMode(fragment.isLandscape(newConfig) && isZoomEnabled)
     }

@@ -407,6 +407,11 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
         }
     }
 
+    /** Volume indicator for a volume key press (see MainActivity.onKeyDown). */
+    fun showVolumeIndicator(level: Int, max: Int) {
+        if (::playerGestureHelper.isInitialized) playerGestureHelper.showVolumeIndicator(level, max)
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         Handler(Looper.getMainLooper()).post {
