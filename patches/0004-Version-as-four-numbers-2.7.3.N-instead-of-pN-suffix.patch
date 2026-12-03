@@ -1,8 +1,8 @@
-From ba2dd78ff79a0393c4018ede009049d10232d762 Mon Sep 17 00:00:00 2001
+From 1cca8e92aee69ba2928c6d2d3e103a5476f3c5be Mon Sep 17 00:00:00 2001
 From: Papa Casper <papacasper@users.noreply.github.com>
 Date: Wed, 25 Nov 2026 05:47:00 -0600
-Subject: [PATCH 10/10] Version as four numbers (2.7.3.N) instead of -pN
- suffix, for Obtainium
+Subject: [PATCH 4/5] Version as four numbers (2.7.3.N) instead of -pN suffix,
+ for Obtainium
 
 ---
  buildSrc/src/main/kotlin/VersionUtils.kt | 11 ++++++-----
@@ -32,5 +32,5 @@ index 8704b528..542004bb 100644
  
  private fun getUpstreamVersionCode(versionName: String): Int {
 -- 
-2.56.0
+2.56.1
 

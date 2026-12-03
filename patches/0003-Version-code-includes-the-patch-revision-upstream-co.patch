@@ -1,8 +1,8 @@
-From a1a7e8c9b9ce0a383d02be00524a85352bcfb7f0 Mon Sep 17 00:00:00 2001
+From 1b899b4618152bbf32f550bc07e9baf32c987c08 Mon Sep 17 00:00:00 2001
 From: Papa Casper <papacasper@users.noreply.github.com>
 Date: Wed, 25 Nov 2026 05:35:16 -0600
-Subject: [PATCH 09/10] Version code includes the patch revision (upstream code
- * 100 + N)
+Subject: [PATCH 3/5] Version code includes the patch revision (upstream code *
+ 100 + N)
 
 ---
  buildSrc/src/main/kotlin/VersionUtils.kt | 9 +++++++++
@@ -29,5 +29,5 @@ index efca67e2..8704b528 100644
      val (versionCore, versionPreRelease) =
          when (val index = versionName.indexOf('-')) {
 -- 
-2.56.0
+2.56.1
 

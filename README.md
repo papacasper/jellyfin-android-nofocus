@@ -2,7 +2,9 @@
 
 [Jellyfin for Android](https://github.com/jellyfin/jellyfin-android) with one behavior change: **video keeps playing at full volume during phone calls** instead of pausing.
 
-Stock Jellyfin lets ExoPlayer manage audio focus. A cellular call takes locked transient focus, so the stock app pauses and stays paused until the call ends (Samsung "Multi sound" does not override this). This build requests focus itself and keeps playing on a transient loss: at full volume during a call, ducked to 25% for other interruptions (e.g. navigation prompts). A permanent loss (another app taking over) still pauses. During a call the volume keys change the media volume (with the system volume UI) instead of the call volume, like TikTok.
+Stock Jellyfin lets ExoPlayer manage audio focus, so a phone call pauses the video until the call ends. This build handles focus the way TikTok's feed player does (read from TikTok 47.1.4): it asks for plain media focus, and when focus is lost it **never pauses** and keeps the player at its own full volume (restored as-is when focus returns). There is no call detection, audio rerouting or audio-type switching, which is what made earlier revisions glitchy.
+
+While the player is open, the volume keys always change the media volume in fifteenths, with the player's own volume indicator instead of the system panel. Like TikTok, this does not check for a call, so during a call the keys keep controlling the video instead of the call volume.
 
 ## Install
 
@@ -12,16 +14,15 @@ Download the APK from [Releases](../../releases). It installs as `org.jellyfin.m
 
 This branch holds only the changes, not the Jellyfin source:
 
-- `patches/` — the patch series applied on top of upstream
-- `.github/workflows/sync-build.yml` — runs daily (and on demand)
-
-Each run finds the newest stable upstream tag (`vX.Y.Z`, no pre-releases). If there is no release for it yet, it applies the patches to that tag, builds the signed release APK, and publishes release `nofocus-vX.Y.Z`. If the patches no longer apply cleanly, it opens an issue instead.
+- `patches/` — the patch series applied on top of upstream (`git am` on the upstream tag)
+- `.github/workflows/sync-build.yml` — the build recipe. GitHub Actions is disabled for this repository (no hosted CI), so releases are built and published locally with the same steps: apply the patches to the newest stable upstream tag, `./gradlew :app:assembleProprietaryRelease -Pjellyfin.version=<tag>.<N>` with the release key, and publish release `<tag>.<N>`, where N is the number of commits touching `patches/`.
 
 ## Changes
 
-1. `MediaExtensions.kt`: ExoPlayer audio focus handling turned off.
-2. New `DuckingAudioFocus.kt`, wired into `PlayerViewModel.kt`: requests focus on play, volume 25% on transient loss, restore on gain, pause on permanent loss.
-3. `app/build.gradle.kts`: app ID suffix `.nofocus` (debug and release).
-4. `DuckingAudioFocus.kt` / `MainActivity.kt`: full volume while the audio mode is `MODE_IN_CALL`; volume keys adjust `STREAM_MUSIC` with `FLAG_SHOW_UI` during a call while the player is open.
+1. `MediaExtensions.kt`: ExoPlayer audio focus handling turned off; `app/build.gradle.kts`: app ID suffix `.nofocus`.
+2. `app/build.gradle.kts`: `.nofocus` suffix for release builds too.
+3. `VersionUtils.kt`: version code = upstream code × 100 + patch revision.
+4. `VersionUtils.kt`: version name as four numbers (`2.7.3.N`) for Obtainium.
+5. New `TikTokAudioFocus.kt`, wired into `PlayerViewModel.kt`: legacy `requestAudioFocus(STREAM_MUSIC, AUDIOFOCUS_GAIN)`; on any loss the player volume is saved and kept at `saved × 1.0` (no pause), restored on gain. `MainActivity.kt`: volume keys step `STREAM_MUSIC` by max/15 with `FLAG_REMOVE_SOUND_AND_VIBRATE` while the player is open; `PlayerGestureHelper.kt` / `PlayerFragment.kt`: show the player's volume indicator.
 
 Only the native video player is changed. Licensed under GPL v2 like upstream.

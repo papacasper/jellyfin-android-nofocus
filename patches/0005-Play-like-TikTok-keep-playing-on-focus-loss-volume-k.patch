@@ -1,0 +1,282 @@
+From 23a28a01329c1a20662dbc710267e43c82002f67 Mon Sep 17 00:00:00 2001
+From: Papa Casper <papacasper@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 06:56:57 -0600
+Subject: [PATCH 5/5] Play like TikTok: keep playing on focus loss, volume keys
+ always step the media volume
+
+Replaces the earlier ducking / in-call / usage-switching patches with what
+TikTok's feed player actually does (read from TikTok 47.1.4 with REA):
+
+- Audio focus: legacy requestAudioFocus(listener, STREAM_MUSIC,
+  AUDIOFOCUS_GAIN). Any change is reduced to gained/lost. On a loss the
+  player is never paused: its own volume is saved and set to saved * 1.0
+  (TikTok's default factor), and restored on gain. No audio mode checks,
+  no rerouting, no audio usage changes.
+- Volume keys while the player is open: always change STREAM_MUSIC by a
+  fifteenth of its range with FLAG_REMOVE_SOUND_AND_VIBRATE (no system
+  panel), and show the player's own volume indicator. No call check, so
+  during a call the keys keep controlling the video.
+---
+ .../java/org/jellyfin/mobile/MainActivity.kt  |  30 +++++
+ .../jellyfin/mobile/player/PlayerViewModel.kt |   5 +
+ .../mobile/player/ui/PlayerFragment.kt        |   5 +
+ .../mobile/player/ui/PlayerGestureHelper.kt   |  13 +++
+ .../jellyfin/mobile/utils/TikTokAudioFocus.kt | 104 ++++++++++++++++++
+ 5 files changed, 157 insertions(+)
+ create mode 100644 app/src/main/java/org/jellyfin/mobile/utils/TikTokAudioFocus.kt
+
+diff --git a/app/src/main/java/org/jellyfin/mobile/MainActivity.kt b/app/src/main/java/org/jellyfin/mobile/MainActivity.kt
+index e655ecb4..beb8a2a6 100644
+--- a/app/src/main/java/org/jellyfin/mobile/MainActivity.kt
++++ b/app/src/main/java/org/jellyfin/mobile/MainActivity.kt
+@@ -5,9 +5,11 @@ import android.content.ComponentName
+ import android.content.Intent
+ import android.content.ServiceConnection
+ import android.graphics.Color
++import android.media.AudioManager
+ import android.os.Bundle
+ import android.os.IBinder
+ import android.provider.Settings
++import android.view.KeyEvent
+ import android.view.OrientationEventListener
+ import android.widget.Toast
+ import androidx.activity.OnBackPressedCallback
+@@ -16,6 +18,7 @@ import androidx.activity.addCallback
+ import androidx.activity.enableEdgeToEdge
+ import androidx.appcompat.app.AlertDialog
+ import androidx.appcompat.app.AppCompatActivity
++import androidx.core.content.getSystemService
+ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+ import androidx.fragment.app.Fragment
+ import androidx.lifecycle.lifecycleScope
+@@ -35,6 +38,7 @@ import org.jellyfin.mobile.utils.PermissionRequestHelper
+ import org.jellyfin.mobile.utils.SmartOrientationListener
+ import org.jellyfin.mobile.utils.extensions.replaceFragment
+ import org.jellyfin.mobile.utils.isWebViewSupported
++import org.jellyfin.mobile.utils.stepMediaVolume
+ import org.jellyfin.mobile.webapp.RemotePlayerService
+ import org.jellyfin.mobile.webapp.WebViewFragment
+ import org.koin.android.ext.android.get
+@@ -94,6 +98,32 @@ class MainActivity : AppCompatActivity() {
+         isEnabled = true // re-enable callback in case activity isn't finished
+     }
+ 
++    private val playerFragment: PlayerFragment?
++        get() = supportFragmentManager.findFragmentById(R.id.fragment_container) as? PlayerFragment
++
++    /**
++     * While the player is open the volume keys always change the media volume, in fifteenths, with the player's own
++     * volume indicator instead of the system panel: TikTok's feed does exactly this (no call check), which is why its
++     * volume keys keep controlling the video during a phone call.
++     */
++    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
++        val player = playerFragment
++        if (player != null && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
++            val audioManager: AudioManager = getSystemService()!!
++            val level = audioManager.stepMediaVolume(raise = keyCode == KeyEvent.KEYCODE_VOLUME_UP)
++            player.showVolumeIndicator(level, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
++            return true
++        }
++        return super.onKeyDown(keyCode, event)
++    }
++
++    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
++        if (playerFragment != null && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
++            return true
++        }
++        return super.onKeyUp(keyCode, event)
++    }
++
+     override fun onCreate(savedInstanceState: Bundle?) {
+         installSplashScreen()
+         setupKoinFragmentFactory()
+diff --git a/app/src/main/java/org/jellyfin/mobile/player/PlayerViewModel.kt b/app/src/main/java/org/jellyfin/mobile/player/PlayerViewModel.kt
+index 0083d486..66f4fee2 100644
+--- a/app/src/main/java/org/jellyfin/mobile/player/PlayerViewModel.kt
++++ b/app/src/main/java/org/jellyfin/mobile/player/PlayerViewModel.kt
+@@ -53,6 +53,7 @@ import org.jellyfin.mobile.player.ui.PlayState
+ import org.jellyfin.mobile.player.ui.playermenuhelper.PlayerMenuHelper
+ import org.jellyfin.mobile.utils.Constants
+ import org.jellyfin.mobile.utils.Constants.SUPPORTED_VIDEO_PLAYER_PLAYBACK_ACTIONS
++import org.jellyfin.mobile.utils.TikTokAudioFocus
+ import org.jellyfin.mobile.utils.applyDefaultAudioAttributes
+ import org.jellyfin.mobile.utils.applyDefaultLocalAudioAttributes
+ import org.jellyfin.mobile.utils.extensions.end
+@@ -104,6 +105,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
+ 
+     private val appPreferences: AppPreferences by inject()
+     private val lifecycleObserver = PlayerLifecycleObserver(this)
++    private var tikTokAudioFocus: TikTokAudioFocus? = null
+     private val audioManager: AudioManager by lazy { getApplication<Application>().getSystemService()!! }
+     val notificationHelper: PlayerNotificationHelper by lazy { PlayerNotificationHelper(this) }
+ 
+@@ -283,6 +285,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
+         }.build().apply {
+             addListener(this@PlayerViewModel)
+             applyDefaultAudioAttributes(C.AUDIO_CONTENT_TYPE_MOVIE)
++            tikTokAudioFocus = TikTokAudioFocus(getApplication(), this)
+         }
+     }
+ 
+@@ -293,6 +296,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
+         notificationHelper.dismissNotification()
+         mediaSession.isActive = false
+         mediaSession.release()
++        tikTokAudioFocus?.release()
++        tikTokAudioFocus = null
+         playerOrNull?.run {
+             removeListener(this@PlayerViewModel)
+             release()
+diff --git a/app/src/main/java/org/jellyfin/mobile/player/ui/PlayerFragment.kt b/app/src/main/java/org/jellyfin/mobile/player/ui/PlayerFragment.kt
+index c307fd62..68d63d93 100644
+--- a/app/src/main/java/org/jellyfin/mobile/player/ui/PlayerFragment.kt
++++ b/app/src/main/java/org/jellyfin/mobile/player/ui/PlayerFragment.kt
+@@ -407,6 +407,11 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
+         }
+     }
+ 
++    /** Volume indicator for a volume key press (see MainActivity.onKeyDown). */
++    fun showVolumeIndicator(level: Int, max: Int) {
++        if (::playerGestureHelper.isInitialized) playerGestureHelper.showVolumeIndicator(level, max)
++    }
++
+     override fun onConfigurationChanged(newConfig: Configuration) {
+         super.onConfigurationChanged(newConfig)
+         Handler(Looper.getMainLooper()).post {
+diff --git a/app/src/main/java/org/jellyfin/mobile/player/ui/PlayerGestureHelper.kt b/app/src/main/java/org/jellyfin/mobile/player/ui/PlayerGestureHelper.kt
+index 0c744641..cc2cb693 100644
+--- a/app/src/main/java/org/jellyfin/mobile/player/ui/PlayerGestureHelper.kt
++++ b/app/src/main/java/org/jellyfin/mobile/player/ui/PlayerGestureHelper.kt
+@@ -443,6 +443,19 @@ class PlayerGestureHelper(
+         }
+     }
+ 
++    /**
++     * Shows the volume indicator after a volume key press (MainActivity), like TikTok's own volume bar: the system
++     * volume panel stays hidden.
++     */
++    fun showVolumeIndicator(level: Int, max: Int) {
++        gestureIndicatorOverlayImage.setImageResource(R.drawable.ic_volume_white_24dp)
++        gestureIndicatorOverlayProgress.max = max
++        gestureIndicatorOverlayProgress.progress = level
++        gestureIndicatorOverlayLayout.isVisible = true
++        gestureIndicatorOverlayLayout.removeCallbacks(hideGestureIndicatorOverlayAction)
++        gestureIndicatorOverlayLayout.postDelayed(hideGestureIndicatorOverlayAction, Constants.DEFAULT_CENTER_OVERLAY_TIMEOUT_MS.toLong())
++    }
++
+     fun handleConfiguration(newConfig: Configuration) {
+         updateZoomMode(fragment.isLandscape(newConfig) && isZoomEnabled)
+     }
+diff --git a/app/src/main/java/org/jellyfin/mobile/utils/TikTokAudioFocus.kt b/app/src/main/java/org/jellyfin/mobile/utils/TikTokAudioFocus.kt
+new file mode 100644
+index 00000000..05110e8d
+--- /dev/null
++++ b/app/src/main/java/org/jellyfin/mobile/utils/TikTokAudioFocus.kt
+@@ -0,0 +1,104 @@
++package org.jellyfin.mobile.utils
++
++import android.content.Context
++import android.media.AudioManager
++import android.os.Handler
++import android.os.Looper
++import androidx.core.content.getSystemService
++import androidx.media3.common.Player
++
++/**
++ * Audio focus handled the way TikTok's feed player does it (TikTok 47.1.4, read with REA:
++ * `SimAudioFocusManager` / its player callback):
++ *
++ * - Focus is requested with the plain legacy call: `requestAudioFocus(listener, STREAM_MUSIC, AUDIOFOCUS_GAIN)`.
++ *   No special audio usage, no rerouting, no audio mode checks.
++ * - Any focus change is reduced to one flag: gained (1..4) or lost (anything else).
++ * - On a loss the player is **never paused**. Its own volume is saved and set to `saved * DUCK_FACTOR`;
++ *   TikTok's factor defaults to 1.0, so during a phone call playback simply continues at full volume.
++ * - When focus comes back the saved volume is restored.
++ *
++ * Only the player's own gain is touched; the system media volume is left to the volume keys (see MainActivity).
++ */
++class TikTokAudioFocus(
++    context: Context,
++    private val player: Player,
++) : AudioManager.OnAudioFocusChangeListener, Player.Listener {
++    private val audioManager: AudioManager = context.getSystemService()!!
++    private val mainHandler = Handler(Looper.getMainLooper())
++
++    private var holdsFocus = false
++
++    /** The player volume saved at the last focus loss, or -1 when nothing is saved. */
++    private var savedVolume = NO_VOLUME
++
++    init {
++        player.addListener(this)
++        if (player.playWhenReady) requestFocus()
++    }
++
++    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
++        if (playWhenReady) requestFocus() else abandonFocus()
++    }
++
++    override fun onAudioFocusChange(focusChange: Int) {
++        // Focus callbacks can arrive on a binder thread; the player lives on the main thread
++        mainHandler.post { onFocus(gained = focusChange in AudioManager.AUDIOFOCUS_GAIN..AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE) }
++    }
++
++    private fun onFocus(gained: Boolean) {
++        holdsFocus = gained
++        if (gained) {
++            if (savedVolume > 0f) player.volume = savedVolume
++            savedVolume = NO_VOLUME
++        } else if (savedVolume < 0f) {
++            val current = player.volume
++            savedVolume = current
++            if (current > 0f) player.volume = current * DUCK_FACTOR
++        }
++    }
++
++    private fun requestFocus() {
++        if (holdsFocus) return
++        @Suppress("DEPRECATION")
++        val result = audioManager.requestAudioFocus(this, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
++        // Refused (e.g. a call is active): keep playing anyway, exactly as on a loss
++        onFocus(gained = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
++    }
++
++    private fun abandonFocus() {
++        @Suppress("DEPRECATION")
++        audioManager.abandonAudioFocus(this)
++        holdsFocus = false
++        if (savedVolume > 0f) player.volume = savedVolume
++        savedVolume = NO_VOLUME
++    }
++
++    fun release() {
++        mainHandler.removeCallbacksAndMessages(null)
++        player.removeListener(this)
++        abandonFocus()
++    }
++
++    private companion object {
++        /** TikTok's default duck factor: playback keeps its full volume on a focus loss. */
++        const val DUCK_FACTOR = 1.0f
++        const val NO_VOLUME = -1f
++    }
++}
++
++/**
++ * The volume keys while the player is open, like TikTok's feed (`AudioControlView`): every press changes the media
++ * volume by a fifteenth of its range, with no system volume panel, whether or not a call is active. Without this,
++ * during a call the keys would change the call volume instead of what you hear from the video.
++ *
++ * @return the new media volume level
++ */
++fun AudioManager.stepMediaVolume(raise: Boolean): Int {
++    val max = getStreamMaxVolume(AudioManager.STREAM_MUSIC)
++    val step = (max / 15).coerceAtLeast(1)
++    val current = getStreamVolume(AudioManager.STREAM_MUSIC)
++    val target = (if (raise) current + step else current - step).coerceIn(0, max)
++    setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_REMOVE_SOUND_AND_VIBRATE)
++    return target
++}
+-- 
+2.56.1
+
